@@ -3317,6 +3317,8 @@ std::unique_ptr<table> materialize_uncompressed(packed_data_view input,
       destinations.push_back(destination.data());
     }};
   auto columns = materialize_columns(metadata, selection, source, stream, mr);
+  // Build table before queueing copies so construction cannot throw over in-flight payload reads.
+  auto result = std::make_unique<table>(std::move(columns), metadata.num_rows());
   {
     auto copies =
       cudf::detail::make_pinned_vector_async<buffer_copy>(payload_ranges.size(), stream);
@@ -3332,7 +3334,7 @@ std::unique_ptr<table> materialize_uncompressed(packed_data_view input,
   }
   // Host sources are read when the stream reaches each copy, so they must outlive this call.
   if (loader.has_pending_host_reads()) { stream.sync(); }
-  return std::make_unique<table>(std::move(columns), metadata.num_rows());
+  return result;
 }
 
 [[nodiscard]] pack_compression select_automatic_compression(compression_region_layout const& layout)
@@ -3557,6 +3559,8 @@ class pack_plan::impl {
                                               bool to_host,
                                               cudf::memory_resources mr) const
   {
+    // Build result before queueing work so copying metadata cannot throw over in-flight copies.
+    pack_result result{input.metadata, storage_sizes.uncompressed_payload_bytes};
     auto& state = *input.state;
     if (to_host) {
       auto const stream = state.get_stream();
@@ -3573,7 +3577,7 @@ class pack_plan::impl {
     } else {
       state.copy_into({destination.data(), destination.size()});
     }
-    return {input.metadata, storage_sizes.uncompressed_payload_bytes};
+    return result;
   }
 
   /// Compresses each window of blocks into staging memory and compacts it into `destination`,

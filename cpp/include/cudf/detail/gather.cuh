@@ -10,6 +10,7 @@
 #include <cudf/detail/utilities/assert.cuh>
 #include <cudf/detail/utilities/buffer_factories.hpp>
 #include <cudf/detail/utilities/cuda.cuh>
+#include <cudf/detail/utilities/cuda_memcpy.hpp>
 #include <cudf/detail/utilities/execution_env.hpp>
 #include <cudf/detail/utilities/grid_1d.cuh>
 #include <cudf/detail/utilities/vector_factories.hpp>
@@ -570,6 +571,8 @@ void gather_bitmask(table_view const& source,
   std::transform(target.begin(), target.end(), target_masks.begin(), [](auto const& col) {
     return col->mutable_view().null_mask();
   });
+  // No-op on normal exit; on exception, drains pending reads of `target_masks` before cleanup.
+  cudf::detail::stream_sync_on_exception const sync_guard{stream};
   auto d_target_masks = make_device_buffer_async(target_masks, stream, mr.as_temporary());
 
   auto const device_source = table_device_view::create(source, stream, mr.as_temporary());
